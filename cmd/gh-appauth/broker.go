@@ -32,6 +32,7 @@ const (
 type brokerClient struct {
 	cfg  *Config
 	http *http.Client
+	ctx  context.Context // bounds every request, retries included
 }
 
 // brokerError is a definitive answer from the broker (4xx); no retry and no
@@ -104,7 +105,7 @@ func newBrokerClient(cfg *Config) (*brokerClient, error) {
 		TLSHandshakeTimeout: 5 * time.Second,
 		TLSClientConfig:     tc,
 	}
-	return &brokerClient{cfg: cfg, http: &http.Client{Transport: tr, Timeout: 15 * time.Second}}, nil
+	return &brokerClient{cfg: cfg, ctx: context.Background(), http: &http.Client{Transport: tr, Timeout: 15 * time.Second}}, nil
 }
 
 // do performs one broker request, retrying once on connection errors or 5xx.
@@ -117,9 +118,13 @@ func (bc *brokerClient) do(method, path string, body, out any) (*http.Response, 
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		if attempt > 0 {
-			time.Sleep(500 * time.Millisecond)
+			select {
+			case <-time.After(500 * time.Millisecond):
+			case <-bc.ctx.Done():
+				return nil, lastErr
+			}
 		}
-		req, err := http.NewRequestWithContext(context.Background(), method, url, bytes.NewReader(data))
+		req, err := http.NewRequestWithContext(bc.ctx, method, url, bytes.NewReader(data))
 		if err != nil {
 			return nil, err
 		}
@@ -137,7 +142,7 @@ func (bc *brokerClient) do(method, path string, body, out any) (*http.Response, 
 			}
 			continue
 		}
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		b, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		if resp.StatusCode >= 500 {
 			lastErr = fmt.Errorf("broker %s error %d: %s", bc.cfg.Broker, resp.StatusCode, errMsg(b))
@@ -146,7 +151,11 @@ func (bc *brokerClient) do(method, path string, body, out any) (*http.Response, 
 		if resp.StatusCode >= 400 {
 			return resp, &brokerError{Status: resp.StatusCode, Msg: errMsg(b)}
 		}
-		if out != nil && len(b) > 0 {
+		if readErr != nil {
+			lastErr = fmt.Errorf("broker %s: reading the response: %v", bc.cfg.Broker, readErr)
+			continue
+		}
+		if out != nil {
 			if err := json.Unmarshal(b, out); err != nil {
 				return resp, fmt.Errorf("broker returned invalid JSON: %v", err)
 			}
