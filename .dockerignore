@@ -1,0 +1,21 @@
+# VCS / CI
+.git
+.github
+
+# Local data must not enter image layers
+*.db
+*.db-shm
+*.db-wal
+*.pem
+.env*
+data/
+.dev/
+
+# Build artifacts
+dist/
+/gh-appauth
+/gh-appauth-broker
+
+# Docker files themselves
+Dockerfile
+.dockerignore

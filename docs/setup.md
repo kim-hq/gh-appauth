@@ -29,6 +29,21 @@ The broker serves TLS with a self-signed certificate, and clients pin its finger
 
 Keep the host's clock in sync. GitHub rejects App JWTs from a clock that's more than about a minute off.
 
+### Docker
+
+To run the broker in a container instead, use `ghcr.io/tbshfr/gh-appauth`. The image contains only the broker, keeps the database in `/data` and runs as UID and GID `65532`:
+
+```bash
+docker volume create gh-appauth
+docker run --rm -i -v gh-appauth:/data ghcr.io/tbshfr/gh-appauth set-password
+docker run -d --name gh-appauth-broker --restart unless-stopped \
+    --read-only --cap-drop ALL --security-opt no-new-privileges \
+    -v gh-appauth:/data -p 8443:8443 \
+    ghcr.io/tbshfr/gh-appauth serve -tls-hosts broker.lan
+```
+
+If you mount a host directory instead of a volume, run `sudo chown 65532:65532` on it first. Set flags on the command line or as [environment variables](broker.md#environment-variables). By default the admin UI is on the API port under `/ui/`. To keep it away from agents, add `-ui-listen :8444` and `-p 127.0.0.1:8444:8444`.
+
 ## 2. Create a GitHub App
 
 In GitHub, go to Settings → Developer settings → GitHub Apps → New GitHub App:
